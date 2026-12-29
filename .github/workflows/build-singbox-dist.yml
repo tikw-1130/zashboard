@@ -53,9 +53,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v3.21.0-singbox >/dev/null 2>&1; then
-            gh release create v3.21.0-singbox \
+          if ! gh release view singbox >/dev/null 2>&1; then
+            gh release create singbox \
               --title "zashboard sing-box build" \
               --notes "Rolling build of the singbox-dashboard branch (based on upstream v3.21.0)."
           fi
-          gh release upload v3.21.0-singbox dist.zip dist-no-fonts.zip --clobber
+          gh release upload singbox dist.zip dist-no-fonts.zip --clobber
