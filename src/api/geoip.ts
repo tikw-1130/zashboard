@@ -46,6 +46,44 @@ export const getIPFromIpipnetAPI = async () => {
   }
 }
 
+// Fallback for ipip.net: myip.ipip.net no longer sends CORS headers, so a
+// browser fetch from the dashboard origin is always blocked even though the
+// API itself is alive. ip.zxinc.org is a domestic lookup that echoes the
+// request Origin in Access-Control-Allow-Origin.
+const getIPFromZxincAPI = async (): Promise<IPInfo> => {
+  const response = await fetch('https://ip.zxinc.org/api.php?type=json', {
+    cache: 'no-store',
+  })
+  ensureResponseOK(response, IP_INFO_API.IPIP)
+
+  const result = (await response.json()) as {
+    code: number
+    data?: {
+      myip?: string
+      country?: string
+      local?: string
+    }
+  }
+
+  if (result.code !== 0 || !result.data?.myip || !ipaddr.isValid(result.data.myip)) {
+    throw new Error('IPIP.net fallback lookup failed')
+  }
+
+  // country looks like "中国–江苏–南京"; local is the ISP/organization.
+  const [country = '', region = '', city = ''] = (result.data.country ?? '').split(/[–-]/)
+
+  return {
+    ip: result.data.myip,
+    country,
+    region,
+    city,
+    asn: '',
+    organization: result.data.local ?? '',
+    latitude: null,
+    longitude: null,
+  }
+}
+
 // global
 export const getIPFromIpsbAPI = async (ip = '') => {
   const response = await fetch('https://api.ip.sb/geoip' + (ip ? `/${ip}` : ''), {
@@ -99,14 +137,20 @@ const getIPFromIPapiisAPI = async (ip = '') => {
   })
   ensureResponseOK(response, IP_INFO_API.IPAPI)
 
-  // Requests without an API key always use ipapi.is's minimal flat schema.
   return (await response.json()) as
     | {
         ip: string
-        company_name: string | null
-        asn_num: number | null
-        asn_org: string | null
-        cc: string | null
+        // Legacy flat schema
+        company_name?: string | null
+        asn_num?: number | null
+        asn_org?: string | null
+        cc?: string | null
+        // Current schema (2026): country/region/city names, asn as "AS12345 Org"
+        company?: string | null
+        asn?: string | null
+        country?: string | null
+        region?: string | null
+        city?: string | null
         lat: number | null
         lon: number | null
       }
@@ -115,30 +159,67 @@ const getIPFromIPapiisAPI = async (ip = '') => {
       }
 }
 
-export const getIPInfo = async (ip = '', api: IP_INFO_API = IPInfoAPI.value): Promise<IPInfo> => {
+// Last-resort fallback for the foreign lookup APIs. api.ip.sb sits behind
+// Cloudflare and returns 403 for some proxy egress IPs even with a browser
+// UA, so a single dead source should not blank the whole network card.
+const getIPFromIpinfoAPI = async (ip = ''): Promise<IPInfo> => {
+  const response = await fetch(`https://ipinfo.io/${ip ? `${ip}/` : ''}json`, {
+    cache: 'no-store',
+  })
+  ensureResponseOK(response, 'ipinfo.io')
+
+  const result = (await response.json()) as {
+    ip: string
+    city?: string
+    region?: string
+    country?: string
+    loc?: string
+    org?: string
+  }
+  const [latitude, longitude] = (result.loc ?? '').split(',').map(Number)
+  const orgMatch = result.org?.match(/^AS(\d+)\s*(.*)$/)
+
+  return {
+    ip: result.ip,
+    country: result.country ?? '',
+    region: result.region ?? '',
+    city: result.city ?? '',
+    asn: orgMatch?.[1] ?? '',
+    organization: orgMatch?.[2] ?? result.org ?? '',
+    latitude: coordinate(latitude),
+    longitude: coordinate(longitude),
+  }
+}
+
+const getIPInfoOnce = async (ip = '', api: IP_INFO_API = IPInfoAPI.value): Promise<IPInfo> => {
   switch (api) {
     case IP_INFO_API.IPIP:
       if (ip) {
         throw new Error('IPIP.net only supports public IP detection')
       }
 
-      const ipip = await getIPFromIpipnetAPI()
+      try {
+        const ipip = await getIPFromIpipnetAPI()
 
-      if (ipip.ret !== 'ok' || !ipaddr.isValid(ipip.data?.ip)) {
-        throw new Error('IPIP.net lookup failed')
-      }
+        if (ipip.ret !== 'ok' || !ipaddr.isValid(ipip.data?.ip)) {
+          throw new Error('IPIP.net lookup failed')
+        }
 
-      const [country = '', region = '', city = '', ...organizationParts] = ipip.data.location ?? []
+        const [country = '', region = '', city = '', ...organizationParts] =
+          ipip.data.location ?? []
 
-      return {
-        ip: ipip.data.ip,
-        country,
-        region,
-        city,
-        asn: '',
-        organization: organizationParts.filter(Boolean).join(' '),
-        latitude: null,
-        longitude: null,
+        return {
+          ip: ipip.data.ip,
+          country,
+          region,
+          city,
+          asn: '',
+          organization: organizationParts.filter(Boolean).join(' '),
+          latitude: null,
+          longitude: null,
+        }
+      } catch {
+        return getIPFromZxincAPI()
       }
     case IP_INFO_API.IPAPI:
       const ipapi = await getIPFromIPapiisAPI(ip)
@@ -148,13 +229,16 @@ export const getIPInfo = async (ip = '', api: IP_INFO_API = IPInfoAPI.value): Pr
         throw new Error(`ipapi.is lookup failed: ${ipapi.error}`)
       }
 
+      const asnMatch = ipapi.asn?.match(/^AS(\d+)\s*(.*)$/)
+
       return {
         ip: ipapi.ip,
-        country: ipapi.cc ?? '',
-        region: '',
-        city: '',
-        asn: ipapi.asn_num?.toString() ?? '',
-        organization: ipapi.asn_org ?? ipapi.company_name ?? '',
+        country: ipapi.cc ?? ipapi.country ?? '',
+        region: ipapi.region ?? '',
+        city: ipapi.city ?? '',
+        asn: ipapi.asn_num?.toString() ?? asnMatch?.[1] ?? '',
+        organization:
+          ipapi.asn_org ?? ipapi.company_name ?? ipapi.company ?? asnMatch?.[2] ?? '',
         latitude: coordinate(ipapi.lat),
         longitude: coordinate(ipapi.lon),
       }
@@ -189,6 +273,28 @@ export const getIPInfo = async (ip = '', api: IP_INFO_API = IPInfoAPI.value): Pr
         latitude: coordinate(ipsb.latitude),
         longitude: coordinate(ipsb.longitude),
       }
+  }
+}
+
+export const getIPInfo = async (ip = '', api: IP_INFO_API = IPInfoAPI.value): Promise<IPInfo> => {
+  try {
+    return await getIPInfoOnce(ip, api)
+  } catch (error) {
+    // ipip already fell back to a domestic source above; do not silently
+    // substitute a foreign-egress result for the domestic slot.
+    if (api === IP_INFO_API.IPIP) {
+      throw error
+    }
+
+    if (api === IP_INFO_API.IPSB) {
+      try {
+        return await getIPInfoOnce(ip, IP_INFO_API.IPWHOIS)
+      } catch {
+        return getIPFromIpinfoAPI(ip)
+      }
+    }
+
+    return getIPFromIpinfoAPI(ip)
   }
 }
 

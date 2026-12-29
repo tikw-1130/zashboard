@@ -1,0 +1,61 @@
+name: Build sing-box dist
+
+# Maintained branch: `singbox`, based on upstream v3.21.0.
+# Do not merge upstream main into it (sing-box support was removed in
+# v3.23.0); cherry-pick individual fixes only.
+on:
+  push:
+    branches:
+      - singbox
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-singbox-dist
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm run type-check
+
+      - name: Build dist.zip
+        env:
+          FONT: all
+        run: |
+          pnpm run build
+          zip -qr dist.zip dist
+
+      - name: Build dist-no-fonts.zip
+        env:
+          FONT: none
+        run: |
+          pnpm run build
+          zip -qr dist-no-fonts.zip dist
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view singbox-latest >/dev/null 2>&1; then
+            gh release create singbox-latest \
+              --title "zashboard sing-box build" \
+              --notes "Rolling build of the singbox branch (based on upstream v3.21.0)."
+          fi
+          gh release upload singbox-latest dist.zip dist-no-fonts.zip --clobber

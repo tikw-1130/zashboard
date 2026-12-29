@@ -33,5 +33,5 @@ export const getGithubLatencyAPI = () => {
 }
 
 export const getBaiduLatencyAPI = () => {
-  return getLatencyFromUrlAPI('https://apps.bdimg.com/favicon.ico')
+  return getLatencyFromUrlAPI('https://www.baidu.com/favicon.ico')
 }
