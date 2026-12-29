@@ -1,25 +1,13 @@
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
-import { execSync } from 'child_process'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { version } from './package.json'
 
-const getGitCommitId = (): string => {
-  try {
-    const commitMessage = execSync('git log -1 --pretty=%B', { encoding: 'utf8' }).trim()
-
-    if (commitMessage.includes('chore(main): release')) {
-      return ''
-    }
-
-    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim()
-  } catch (error) {
-    console.warn('无法获取git commit ID:', error)
-    return ''
-  }
-}
+// Do not embed the git commit id in the build; the settings page
+// should show the plain version only.
+const getGitCommitId = (): string => ''
 
 // Selects which fonts get bundled. One of:
 //   all (default) | cdn | firasans | misans | pingfang | sarasa | none
