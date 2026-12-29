@@ -1,12 +1,12 @@
 name: Build sing-box dist
 
-# Maintained branch: `singbox`, based on upstream v3.21.0.
+# Maintained branch: `singbox-dashboard`, based on upstream v3.21.0.
 # Do not merge upstream main into it (sing-box support was removed in
 # v3.23.0); cherry-pick individual fixes only.
 on:
   push:
     branches:
-      - singbox
+      - singbox-dashboard
   workflow_dispatch:
 
 permissions:
@@ -56,6 +56,6 @@ jobs:
           if ! gh release view v3.21.0-singbox >/dev/null 2>&1; then
             gh release create v3.21.0-singbox \
               --title "zashboard sing-box build" \
-              --notes "Rolling build of the singbox branch (based on upstream v3.21.0)."
+              --notes "Rolling build of the singbox-dashboard branch (based on upstream v3.21.0)."
           fi
           gh release upload v3.21.0-singbox dist.zip dist-no-fonts.zip --clobber
